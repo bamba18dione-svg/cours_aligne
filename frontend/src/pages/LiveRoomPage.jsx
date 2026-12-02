@@ -39,12 +39,49 @@ const ACCESS_LABELS = {
 }
 
 const PEDAGOGICAL_REACTIONS = [
-  { type: 'heart', label: 'Cœur', icon: Heart, color: 'text-rose-400' },
-  { type: 'applause', label: 'Bravo', icon: Sparkles, color: 'text-amber-400' },
-  { type: 'understood', label: 'Compris', icon: ThumbsUp, color: 'text-emerald-400' },
-  { type: 'question', label: 'Question', icon: HelpCircle, color: 'text-sky-400' },
-  { type: 'slow_down', label: 'Moins vite', icon: Turtle, color: 'text-violet-400' },
+  {
+    type: 'heart',
+    label: 'Cœur',
+    emoji: '❤️',
+    icon: Heart,
+    color: 'text-rose-400',
+    bubbleCls: 'from-rose-500/95 to-pink-600/95 shadow-rose-500/40 ring-rose-300/50',
+  },
+  {
+    type: 'applause',
+    label: 'Bravo',
+    emoji: '👏',
+    icon: Sparkles,
+    color: 'text-amber-400',
+    bubbleCls: 'from-amber-400/95 to-orange-500/95 shadow-amber-500/40 ring-amber-200/50',
+  },
+  {
+    type: 'understood',
+    label: 'Compris',
+    emoji: '👍',
+    icon: ThumbsUp,
+    color: 'text-emerald-400',
+    bubbleCls: 'from-emerald-500/95 to-teal-600/95 shadow-emerald-500/40 ring-emerald-300/50',
+  },
+  {
+    type: 'question',
+    label: 'Question',
+    emoji: '❓',
+    icon: HelpCircle,
+    color: 'text-sky-400',
+    bubbleCls: 'from-sky-500/95 to-indigo-600/95 shadow-sky-500/40 ring-sky-300/50',
+  },
+  {
+    type: 'slow_down',
+    label: 'Moins vite',
+    emoji: '🐢',
+    icon: Turtle,
+    color: 'text-violet-400',
+    bubbleCls: 'from-violet-500/95 to-purple-600/95 shadow-violet-500/40 ring-violet-300/50',
+  },
 ]
+
+const REACTION_MAP = Object.fromEntries(PEDAGOGICAL_REACTIONS.map((item) => [item.type, item]))
 
 export function LiveRoomPage() {
   const { publicToken } = useParams()
@@ -101,6 +138,37 @@ export function LiveRoomPage() {
   })
   const [raisedHands, setRaisedHands] = useState([])
   const [handRaised, setHandRaised] = useState(false)
+
+  // Réactions flottantes animées façon TikTok Live par-dessus l'écran vidéo
+  const [floatingItems, setFloatingItems] = useState([])
+  const [poppingType, setPoppingType] = useState('')
+  const seenReactionIdsRef = useRef(new Set())
+  const seenHandIdsRef = useRef(new Set())
+  const eventsBootstrappedRef = useRef(false)
+  const floatCounterRef = useRef(0)
+
+  const spawnFloatingReaction = (type, senderName, isHand = false) => {
+    floatCounterRef.current += 1
+    const uid = `float-${floatCounterRef.current}`
+    const rightOffset = isHand ? 24 : 18 + Math.floor(Math.random() * 110)
+    const driftX = (Math.random() > 0.5 ? 1 : -1) * (12 + Math.floor(Math.random() * 28))
+    const durationSec = (2.1 + Math.random() * 0.7).toFixed(2)
+
+    const item = {
+      uid,
+      type,
+      senderName: senderName || '',
+      isHand,
+      rightOffset,
+      driftX,
+      durationSec,
+    }
+
+    setFloatingItems((prev) => [...prev.slice(-24), item])
+    window.setTimeout(() => {
+      setFloatingItems((prev) => prev.filter((entry) => entry.uid !== uid))
+    }, 3000)
+  }
 
   // 1. Charger les infos du live et vérifier les droits d'accès (3 modes)
   useEffect(() => {
@@ -227,6 +295,9 @@ export function LiveRoomPage() {
     if (!hasEnteredRoom || !access?.can_join || live?.status !== 'live') return
 
     let cancelled = false
+    eventsBootstrappedRef.current = false
+    seenReactionIdsRef.current = new Set()
+    seenHandIdsRef.current = new Set()
 
     const fetchEvents = async () => {
       try {
@@ -237,7 +308,40 @@ export function LiveRoomPage() {
         const data = response.data.data
         setMessages(data.messages || [])
         setReactionCounts(data.reaction_counts || {})
-        setRaisedHands(data.raised_hands || [])
+        const incomingHands = data.raised_hands || []
+        const incomingReactions = data.recent_reactions || []
+        setRaisedHands(incomingHands)
+
+        if (!eventsBootstrappedRef.current) {
+          // Premier chargement : mémorise les anciens IDs sans faire exploser l'historique à l'écran
+          incomingReactions.forEach((r) => seenReactionIdsRef.current.add(r.id))
+          incomingHands.forEach((h) => seenHandIdsRef.current.add(h.id))
+          eventsBootstrappedRef.current = true
+        } else {
+          // Nouvelles réactions envoyées par les autres participants -> animation TikTok sur l'écran !
+          const freshReactions = incomingReactions
+            .filter((r) => !seenReactionIdsRef.current.has(r.id))
+            .reverse()
+          freshReactions.forEach((r, idx) => {
+            seenReactionIdsRef.current.add(r.id)
+            window.setTimeout(() => {
+              if (!cancelled) spawnFloatingReaction(r.type, r.sender_name, false)
+            }, idx * 140)
+          })
+
+          // Nouvelles mains levées -> bulle flottante visible par le formateur et la salle
+          const freshHands = incomingHands.filter((h) => !seenHandIdsRef.current.has(h.id))
+          freshHands.forEach((h) => {
+            seenHandIdsRef.current.add(h.id)
+            spawnFloatingReaction('hand', h.participant_name, true)
+          })
+          // Nettoie les mains baissées pour ré-animer si la personne relève la main plus tard
+          const currentHandIds = new Set(incomingHands.map((h) => h.id))
+          seenHandIdsRef.current.forEach((id) => {
+            if (!currentHandIds.has(id)) seenHandIdsRef.current.delete(id)
+          })
+        }
+
         if (data.status && data.status !== 'live') {
           setLive((prev) => (prev ? { ...prev, status: data.status } : prev))
         }
@@ -247,7 +351,7 @@ export function LiveRoomPage() {
     }
 
     fetchEvents()
-    const timer = setInterval(fetchEvents, 3000)
+    const timer = setInterval(fetchEvents, 2000)
     return () => {
       cancelled = true
       clearInterval(timer)
@@ -378,13 +482,25 @@ export function LiveRoomPage() {
   }
 
   const handleSendReaction = async (type) => {
+    const displayName = currentUser?.name || guestName || 'Vous'
+    // Effet immédiat façon TikTok Live (bulle flottante + ressort sur le bouton)
+    spawnFloatingReaction(type, displayName, false)
+    setPoppingType(type)
+    window.setTimeout(() => {
+      setPoppingType((prev) => (prev === type ? '' : prev))
+    }, 260)
+
     setReactionCounts((prev) => ({ ...prev, [type]: (prev[type] || 0) + 1 }))
     try {
-      await http.post(`/lives/public/${publicToken}/reactions`, {
+      const response = await http.post(`/lives/public/${publicToken}/reactions`, {
         type,
         ...(requestToken ? { request_token: requestToken } : {}),
         ...(guestName ? { sender_name: guestName } : {}),
       })
+      const createdId = response.data?.data?.id
+      if (createdId) {
+        seenReactionIdsRef.current.add(createdId)
+      }
     } catch {
       // Ignore
     }
@@ -393,12 +509,19 @@ export function LiveRoomPage() {
   const handleToggleHand = async () => {
     const next = !handRaised
     setHandRaised(next)
+    if (next) {
+      spawnFloatingReaction('hand', currentUser?.name || guestName || 'Vous', true)
+    }
     try {
-      await http.post(`/lives/public/${publicToken}/hand`, {
+      const response = await http.post(`/lives/public/${publicToken}/hand`, {
         is_raised: next,
         ...(requestToken ? { request_token: requestToken } : {}),
         ...(guestName ? { participant_name: guestName } : {}),
       })
+      const handId = response.data?.data?.id
+      if (handId && next) {
+        seenHandIdsRef.current.add(handId)
+      }
     } catch {
       setHandRaised(!next)
     }
@@ -603,7 +726,7 @@ export function LiveRoomPage() {
           <div className="grid flex-1 gap-5 lg:grid-cols-12">
             {/* Scène vidéo + barre de réactions pédagogiques */}
             <div className="flex flex-col gap-3 lg:col-span-8">
-              <div className="overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
+              <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl">
                 {videoSession?.provider === 'livekit' ? (
                   <LiveKitStage
                     serverUrl={videoSession.server_url}
@@ -623,6 +746,48 @@ export function LiveRoomPage() {
                     className="h-[70vh] w-full border-0"
                   />
                 )}
+
+                {/* OVERLAY RÉACTIONS FLOTTANTES FAÇON TIKTOK LIVE */}
+                <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+                  {floatingItems.map((item) => {
+                    const reactionMeta = REACTION_MAP[item.type]
+                    return (
+                      <div
+                        key={item.uid}
+                        style={{
+                          right: `${item.rightOffset}px`,
+                          bottom: '68px',
+                          '--drift-x': `${item.driftX}px`,
+                          '--float-duration': `${item.durationSec}s`,
+                        }}
+                        className="animate-live-float absolute flex flex-col items-center gap-1"
+                      >
+                        {item.isHand ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 shadow-lg shadow-amber-500/40 ring-2 ring-amber-200/70">
+                            <span>✋</span>
+                            <span>{item.senderName} lève la main</span>
+                          </span>
+                        ) : (
+                          <>
+                            <span
+                              className={`grid size-11 place-items-center rounded-full bg-gradient-to-br text-xl shadow-lg ring-2 ${
+                                reactionMeta?.bubbleCls ||
+                                'from-indigo-500 to-violet-600 shadow-indigo-500/40 ring-indigo-300/50'
+                              }`}
+                            >
+                              {reactionMeta?.emoji || '✨'}
+                            </span>
+                            {item.senderName && (
+                              <span className="max-w-[120px] truncate rounded-full bg-slate-950/75 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-sm">
+                                {item.senderName.split(' ')[0]} · {reactionMeta?.label}
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
 
               {/* Barre de réactions pédagogiques + Main levée */}
@@ -630,12 +795,15 @@ export function LiveRoomPage() {
                 <div className="flex flex-wrap items-center gap-1.5">
                   {PEDAGOGICAL_REACTIONS.map((item) => {
                     const Icon = item.icon
+                    const isPopping = poppingType === item.type
                     return (
                       <button
                         key={item.type}
                         type="button"
                         onClick={() => handleSendReaction(item.type)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/15"
+                        className={`inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-200 transition active:scale-90 hover:bg-white/15 ${
+                          isPopping ? 'animate-live-pop border-indigo-400/60 bg-white/20' : ''
+                        }`}
                       >
                         <Icon className={`size-3.5 ${item.color}`} />
                         <span>{item.label}</span>
