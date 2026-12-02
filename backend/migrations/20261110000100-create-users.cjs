@@ -10,7 +10,6 @@ module.exports = {
       role: {
         type: Sequelize.ENUM('admin', 'teacher', 'learner'),
         allowNull: false,
-        phone:{ type: Sequelize.STRING(25), allowNull: true },
         defaultValue: 'learner',
       },
       is_active: { type: Sequelize.BOOLEAN, allowNull: false, defaultValue: true },
